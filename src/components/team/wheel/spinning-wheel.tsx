@@ -15,6 +15,7 @@ import { drawWheelFrame, type WheelSegment } from './wheel-canvas'
 
 const SPIN_DURATION_MS = 5200
 const FULL_ROTATIONS = 7 // extra full spins added before landing for drama
+const MIN_LANDING_INSET_RAD = 0.035 // ~2° absolute floor, protects thin slices from landing too close to a divider
 
 function easeOutQuart(t: number): number {
   return 1 - Math.pow(1 - t, 4)
@@ -108,14 +109,22 @@ export const SpinningWheel = forwardRef<SpinningWheelHandle, SpinningWheelProps>
       (winnerId: string) => {
         if (isSpinning || segments.length === 0) return
 
-        // Find the winner's angular midpoint in unrotated wheel coords
+        // Find a random landing angle within the winner's slice (not always
+        // dead-center) — keeps the same winner but makes each spin look
+        // less predictable as it slows down.
         let cumOffset = 0
-        let winnerMidAngle = 0
+        let winnerLandingAngle = 0
         let found = false
 
         for (const seg of segments) {
           if (seg.id === winnerId) {
-            winnerMidAngle = cumOffset + seg.arc / 2
+            // Inset from the divider lines on each side so the pointer never
+            // settles ambiguously close to a neighboring segment. A flat
+            // percentage isn't enough on thin slices (small absolute angle),
+            // so enforce a minimum absolute inset too, capped at 40% of the
+            // arc so a very thin slice still has room for randomness.
+            const inset = Math.min(Math.max(seg.arc * 0.08, MIN_LANDING_INSET_RAD), seg.arc * 0.4)
+            winnerLandingAngle = cumOffset + inset + Math.random() * (seg.arc - 2 * inset)
             found = true
             break
           }
@@ -124,10 +133,10 @@ export const SpinningWheel = forwardRef<SpinningWheelHandle, SpinningWheelProps>
 
         if (!found) return
 
-        // We want: (winnerMidAngle - π/2) + finalAngle ≡ -π/2 (mod 2π)
-        // i.e. finalAngle ≡ -(winnerMidAngle) (mod 2π)
+        // We want: (winnerLandingAngle - π/2) + finalAngle ≡ -π/2 (mod 2π)
+        // i.e. finalAngle ≡ -(winnerLandingAngle) (mod 2π)
         const targetFraction =
-          ((-winnerMidAngle) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)
+          ((-winnerLandingAngle) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)
         const currentFraction =
           (angleRef.current % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)
 
