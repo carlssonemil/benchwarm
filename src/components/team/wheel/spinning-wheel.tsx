@@ -38,7 +38,8 @@ export interface SpinningWheelHandle {
 
 interface SpinningWheelProps {
   segments: WheelSegment[]
-  onSpinEnd: (winnerId: string) => void
+  /** Omit for a wheel that is only shown, never spun. */
+  onSpinEnd?: (winnerId: string) => void
   size?: number
 }
 
@@ -64,6 +65,7 @@ export const SpinningWheel = forwardRef<SpinningWheelHandle, SpinningWheelProps>
 
       const observer = new ResizeObserver(entries => {
         const w = entries[0]?.contentRect.width ?? 300
+        if (w === 0) return // hidden, e.g. in an inactive tab
         const newSize = Math.min(Math.floor(w), 340)
         setSize(newSize)
         sizeRef.current = newSize
@@ -171,7 +173,7 @@ export const SpinningWheel = forwardRef<SpinningWheelHandle, SpinningWheelProps>
 
             // Small delay before confetti so the wheel fully settles
             setTimeout(fireConfetti, 150)
-            onSpinEnd(winnerId)
+            onSpinEnd?.(winnerId)
           }
         }
 

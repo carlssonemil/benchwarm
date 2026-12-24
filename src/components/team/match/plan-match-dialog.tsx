@@ -117,7 +117,7 @@ export function PlanMatchDialog({
           </div>
 
           <p className="text-xs text-muted-foreground">
-            You can assign players later from the Matches tab.
+            You can pick the lineup later from the Matches tab.
           </p>
 
           <div className="flex justify-end gap-2 pt-1">

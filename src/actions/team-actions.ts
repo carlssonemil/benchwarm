@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { sql } from '@/lib/db'
 import { requirePin } from '@/lib/pin'
-import type { Team } from '@/types/database'
+import type { FirstLineup, Team, TeamSummary } from '@/types/database'
 
 function generateSlug(name: string): string {
   const base = name
@@ -21,52 +21,78 @@ export async function createTeam(data: {
   pinHash: string
   matchSize: number
   recoveryTokenHash: string
+  /** Also creates these players, a first season and a match today with this lineup. */
+  players?: FirstLineup['players']
 }): Promise<{ slug?: string; error?: string }> {
   const { name, slug, pinHash, matchSize, recoveryTokenHash } = data
+  const players = (data.players ?? []).map(p => ({ ...p, id: crypto.randomUUID(), name: p.name.trim() }))
 
   if (!name.trim()) return { error: 'Team name is required.' }
   if (!/^[a-z0-9-]+$/.test(slug)) return { error: 'Slug may only contain lowercase letters, numbers, and hyphens.' }
   if (matchSize < 1 || matchSize > 22) return { error: 'Match size must be between 1 and 22.' }
+  if (players.length > 50) return { error: 'A team can start with at most 50 players.' }
+  if (players.some(p => !p.name || p.name.length > 60)) return { error: 'Player names must be 1 to 60 characters.' }
 
   const existing = await sql`SELECT id FROM teams WHERE slug = ${slug}`
   if (existing.length > 0) return { error: 'That slug is already taken. Try a different team name or edit the slug.' }
 
-  await sql`
-    INSERT INTO teams (name, slug, admin_pin_hash, match_size, recovery_token_hash)
-    VALUES (${name.trim()}, ${slug}, ${pinHash}, ${matchSize}, ${recoveryTokenHash})
+  const teamId = crypto.randomUUID()
+  const insertTeam = sql`
+    INSERT INTO teams (id, name, slug, admin_pin_hash, match_size, recovery_token_hash)
+    VALUES (${teamId}, ${name.trim()}, ${slug}, ${pinHash}, ${matchSize}, ${recoveryTokenHash})
   `
+
+  if (players.length === 0) {
+    await insertTeam
+    return { slug }
+  }
+
+  const seasonId = crypto.randomUUID()
+  const matchId = crypto.randomUUID()
+  const playerIds = players.map(p => p.id)
+
+  await sql.transaction([
+    insertTeam,
+    // The roster is ordered by created_at, so space the rows out to keep the given order
+    sql`
+      INSERT INTO players (id, team_id, name, created_at)
+      SELECT p.id, ${teamId}::uuid, p.name, now() + p.position * interval '1 millisecond'
+      FROM unnest(${playerIds}::uuid[], ${players.map(p => p.name)}::text[])
+        WITH ORDINALITY AS p(id, name, position)
+    `,
+    sql`INSERT INTO seasons (id, team_id, name) VALUES (${seasonId}, ${teamId}, 'Season 1')`,
+    sql`
+      INSERT INTO matches (id, season_id, team_id, played_at, status)
+      VALUES (${matchId}, ${seasonId}, ${teamId}, CURRENT_DATE, 'planned')
+    `,
+    sql`
+      INSERT INTO match_players (match_id, player_id, was_selected)
+      SELECT ${matchId}::uuid, p.id, p.is_playing
+      FROM unnest(${playerIds}::uuid[], ${players.map(p => p.isPlaying)}::boolean[]) AS p(id, is_playing)
+    `,
+  ])
 
   return { slug }
 }
 
-export async function getTeamsSummary(slugs: string[]): Promise<Array<{
-  slug: string
-  name: string
-  match_size: number
-  player_count: number
-  last_match_at: string | null
-}>> {
+export async function getTeamsSummary(slugs: string[]): Promise<TeamSummary[]> {
   if (slugs.length === 0) return []
   const rows = await sql`
     SELECT
       t.slug,
       t.name,
-      t.match_size,
-      COUNT(DISTINCT p.id) FILTER (WHERE p.is_active = true) AS player_count,
-      MAX(g.played_at) AS last_match_at
+      next.played_at::text AS next_match_at,
+      EXISTS (SELECT 1 FROM match_players mp WHERE mp.match_id = next.id) AS next_match_has_lineup
     FROM teams t
-    LEFT JOIN players p ON p.team_id = t.id
-    LEFT JOIN matches g ON g.team_id = t.id
+    LEFT JOIN LATERAL (
+      SELECT id, played_at FROM matches
+      WHERE team_id = t.id AND status = 'planned'
+      ORDER BY played_at, created_at
+      LIMIT 1
+    ) next ON true
     WHERE t.slug = ANY(${slugs})
-    GROUP BY t.slug, t.name, t.match_size
   `
-  return rows as Array<{
-    slug: string
-    name: string
-    match_size: number
-    player_count: number
-    last_match_at: string | null
-  }>
+  return rows as TeamSummary[]
 }
 
 export async function getTeamBySlug(slug: string): Promise<Team | null> {

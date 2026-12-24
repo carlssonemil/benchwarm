@@ -15,7 +15,7 @@ export function GuaranteedBadge({ streak }: { streak: number }) {
         </Badge>
       </TooltipTrigger>
       <TooltipContent>
-        Sat out {streak} match{streak !== 1 ? 'es' : ''} in a row
+        Missed {streak} match{streak !== 1 ? 'es' : ''} in a row
       </TooltipContent>
     </Tooltip>
   )

@@ -1,83 +1,62 @@
 'use client'
 
-import { useState, useTransition, useEffect } from 'react'
+import { useTransition, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
-import { DatePicker } from '@/components/ui/date-picker'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { GuaranteedBadge } from './guaranteed-badge'
-import { saveMatch, assignPlayersToPlannedMatch } from '@/actions/match-actions'
+import { assignPlayersToPlannedMatch } from '@/actions/match-actions'
+import { useGifRecorder, type SpinRecord } from '@/components/team/wheel/use-gif-recorder'
+import { downloadBlob } from '@/lib/download'
 import { toast } from 'sonner'
-import { ArrowLeftIcon, SaveIcon, CalendarIcon } from 'lucide-react'
+import { ArrowLeftIcon, DownloadIcon, LoaderCircleIcon, RotateCcwIcon, SaveIcon } from 'lucide-react'
 import { PlayerAvatar } from '@/components/player-avatar'
-import type { Player, PlayerWithBank } from '@/types/database'
+import type { PlayerWithBank } from '@/types/database'
 import type { SelectionResult } from '@/lib/selection'
-
-function todayISO(): string {
-  return new Date().toISOString().slice(0, 10)
-}
-
-function formatDateTitle(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  })
-}
 
 interface ResultsStepProps {
   slug: string
   getPinHash: () => string | null
-  teamId: string
-  seasonId: string
-  activePlayers: Player[]
-  availableIds: string[]
-  selection: SelectionResult
+  matchId: string
   bankedPlayers: PlayerWithBank[]
+  unavailablePlayers: PlayerWithBank[]
+  selection: SelectionResult
+  spins: SpinRecord[]
+  /** Leaves this step. Discards the drawn lineup when a spin was needed. */
   onBack: () => void
   onSaved: () => void
   stepIndicator?: React.ReactNode
-  /** When set, assigns players to an existing planned match instead of creating a new one */
-  existingMatchId?: string
-  existingMatchTitle?: string | null
-  existingMatchDate?: string
+}
+
+/** What missing this match does to a player's chances in the next one. */
+function nextTimeLabel(player: PlayerWithBank): string {
+  return player.consecutive_sit_outs + 1 >= 2 ? 'Guaranteed next time' : 'Bigger slice next time'
 }
 
 export function ResultsStep({
   slug,
   getPinHash,
-  teamId,
-  seasonId,
-  activePlayers,
-  availableIds,
-  selection,
+  matchId,
   bankedPlayers,
+  unavailablePlayers,
+  selection,
+  spins,
   onBack,
   onSaved,
   stepIndicator,
-  existingMatchId,
-  existingMatchTitle,
-  existingMatchDate,
 }: ResultsStepProps) {
-  const [playedAt, setPlayedAt] = useState(() => existingMatchDate ?? todayISO())
-  const [title, setTitle] = useState(() => existingMatchTitle ?? formatDateTitle(existingMatchDate ?? todayISO()))
-  const [titleEdited, setTitleEdited] = useState(!!existingMatchTitle)
   const [isPending, startTransition] = useTransition()
+  const { generateGif, gifBlob, isEncoding } = useGifRecorder()
 
-  // Keep title in sync with date unless user has edited it manually
   useEffect(() => {
-    if (!titleEdited) setTitle(formatDateTitle(playedAt))
-  }, [playedAt, titleEdited])
+    generateGif(spins, 280)
+  }, [generateGif, spins])
 
   const selectedIds = new Set([
     ...selection.guaranteed.map(p => p.id),
     ...selection.picked.map(p => p.id),
   ])
   const guaranteedIds = new Set(selection.guaranteed.map(p => p.id))
-  const bankMap = new Map(bankedPlayers.map(p => [p.id, p]))
-
-  const unavailablePlayers = activePlayers.filter(p => !availableIds.includes(p.id))
 
   function handleSave() {
     startTransition(async () => {
@@ -88,12 +67,12 @@ export function ResultsStep({
       }
 
       // Build full player record: available (selected or sitting out) + unavailable
-      const playerRecords = [
-        ...activePlayers.filter(p => availableIds.includes(p.id)).map(p => ({
+      const players = [
+        ...bankedPlayers.map(p => ({
           playerId: p.id,
           wasAvailable: true,
           wasSelected: selectedIds.has(p.id),
-          bankEntriesAtSpin: bankMap.get(p.id)?.bank_entries ?? 1,
+          bankEntriesAtSpin: p.bank_entries,
           wasGuaranteed: guaranteedIds.has(p.id),
         })),
         ...unavailablePlayers.map(p => ({
@@ -105,27 +84,12 @@ export function ResultsStep({
         })),
       ]
 
-      let result: { error?: string }
-
-      if (existingMatchId) {
-        result = await assignPlayersToPlannedMatch(slug, pinHash, {
-          matchId: existingMatchId,
-          players: playerRecords,
-        })
-      } else {
-        result = await saveMatch(slug, pinHash, {
-          seasonId,
-          teamId,
-          title: title.trim() || null,
-          playedAt,
-          players: playerRecords,
-        })
-      }
+      const result = await assignPlayersToPlannedMatch(slug, pinHash, { matchId, players })
 
       if (result.error) {
         toast.error(result.error)
       } else {
-        toast.success(existingMatchId ? 'Players assigned!' : 'Match saved!')
+        toast.success('Lineup saved!')
         onSaved()
       }
     })
@@ -142,9 +106,11 @@ export function ResultsStep({
         ))}
         {selection.picked.map(p => (
           <ResultRow key={p.id} player={p}>
-            <Badge className="text-xs bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
-              Picked
-            </Badge>
+            {selection.spinNeeded && (
+              <Badge className="text-xs bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                Picked
+              </Badge>
+            )}
           </ResultRow>
         ))}
       </Section>
@@ -154,9 +120,7 @@ export function ResultsStep({
         <Section label={`Sitting out (${selection.notPicked.length})`}>
           {selection.notPicked.map(p => (
             <ResultRow key={p.id} player={p} muted>
-              <span className="text-xs text-muted-foreground">
-                +{bankMap.get(p.id)?.bank_entries ?? 1} next week
-              </span>
+              <span className="text-xs text-muted-foreground">{nextTimeLabel(p)}</span>
             </ResultRow>
           ))}
         </Section>
@@ -164,51 +128,57 @@ export function ResultsStep({
 
       {/* Unavailable */}
       {unavailablePlayers.length > 0 && (
-        <Section label={`Unavailable (${unavailablePlayers.length})`}>
+        <Section label={`Can't play (${unavailablePlayers.length})`}>
           {unavailablePlayers.map(p => (
             <ResultRow key={p.id} player={p} muted>
-              <span className="text-xs text-muted-foreground">+1 next week</span>
+              <span className="text-xs text-muted-foreground">{nextTimeLabel(p)}</span>
             </ResultRow>
           ))}
         </Section>
       )}
 
-      {/* Title */}
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="match-title">Match title</Label>
-
-        <Input
-          id="match-title"
-          value={title}
-          onChange={e => { setTitle(e.target.value); setTitleEdited(true) }}
-          placeholder={formatDateTitle(playedAt)}
-          disabled={isPending}
-        />
-      </div>
-
-      {/* Date */}
-      <div className="flex flex-col gap-1.5">
-        <Label className="flex items-center gap-1.5">
-          Date played
-        </Label>
-
-        <DatePicker
-          value={playedAt}
-          onChange={setPlayedAt}
-        />
-      </div>
+      {spins.length > 0 && (
+        <Button
+          variant="outline"
+          disabled={isEncoding || !gifBlob}
+          onClick={() => {
+            if (gifBlob) downloadBlob(gifBlob, 'benchwarm-lineup.gif')
+          }}
+          className="self-center gap-2"
+        >
+          {isEncoding
+            ? <><LoaderCircleIcon className="size-4 animate-spin" /> Creating GIF…</>
+            : <><DownloadIcon className="size-4" /> Download GIF</>
+          }
+        </Button>
+      )}
 
       <div className="relative flex items-center justify-between pt-2">
-        <Button variant="ghost" onClick={onBack} disabled={isPending}>
-          <ArrowLeftIcon />
-          Back
-        </Button>
+        {selection.spinNeeded ? (
+          <ConfirmDialog
+            trigger={
+              <Button variant="ghost" disabled={isPending}>
+                <RotateCcwIcon />
+                Draw again
+              </Button>
+            }
+            title="Draw a new lineup?"
+            description="This throws away the lineup you just drew and starts over."
+            confirmLabel="Draw again"
+            onConfirm={onBack}
+          />
+        ) : (
+          <Button variant="ghost" onClick={onBack} disabled={isPending}>
+            <ArrowLeftIcon />
+            Back
+          </Button>
+        )}
 
         <div className="absolute left-1/2 -translate-x-1/2">{stepIndicator}</div>
-        
+
         <Button onClick={handleSave} disabled={isPending}>
           <SaveIcon className="size-3.5" />
-          {isPending ? 'Saving…' : 'Save match'}
+          {isPending ? 'Saving…' : 'Save lineup'}
         </Button>
       </div>
     </div>
@@ -229,7 +199,7 @@ function ResultRow({
   children,
   muted = false,
 }: {
-  player: Player | PlayerWithBank
+  player: PlayerWithBank
   children: React.ReactNode
   muted?: boolean
 }) {

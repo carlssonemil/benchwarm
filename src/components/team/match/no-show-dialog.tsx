@@ -103,7 +103,7 @@ export function NoShowDialog({
         <DialogHeader>
           <DialogTitle>Any no-shows?</DialogTitle>
           <DialogDescription>
-            Mark players who were selected but didn&apos;t show up. Replacements keep their bank entries.
+            Mark players who were in the lineup but didn&apos;t show up. Anyone who stepped in counts as having played.
           </DialogDescription>
         </DialogHeader>
 

@@ -3,15 +3,8 @@
 import { useState } from 'react'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { MoreHorizontalIcon, UsersIcon, CheckCircleIcon, Trash2Icon, PencilIcon } from 'lucide-react'
-import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { UsersIcon, CheckCircleIcon } from 'lucide-react'
+import { MatchMenu } from './match-menu'
 import { PlayerAvatar } from '@/components/player-avatar'
 import type { MatchWithPlayers } from '@/types/database'
 
@@ -42,11 +35,10 @@ export function UpcomingMatchCard({
   onEdit,
 }: UpcomingMatchCardProps) {
   const [isCompleting, setIsCompleting] = useState(false)
-  const [isDeleting, setIsDeleting] = useState(false)
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
 
   const playing = match.players.filter(p => p.was_selected)
   const hasPlayers = match.players.length > 0
+  const isMatchDay = new Date(match.played_at) <= new Date() // today or earlier
 
   async function handleComplete() {
     setIsCompleting(true)
@@ -54,15 +46,6 @@ export function UpcomingMatchCard({
       await onComplete(match.id)
     } finally {
       setIsCompleting(false)
-    }
-  }
-
-  async function handleDelete() {
-    setIsDeleting(true)
-    try {
-      await onDelete(match.id)
-    } finally {
-      setIsDeleting(false)
     }
   }
 
@@ -76,66 +59,24 @@ export function UpcomingMatchCard({
               <p className="text-xs text-muted-foreground">{formatDate(match.played_at)}</p>
             )}
           </div>
-          
-          <div className="flex items-center gap-2">
-            {/* Removed "X playing" badge — the player list below makes it redundant */}
-            {isAdmin && (<>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="sm" className="relative size-8 sm:size-7 p-0 after:absolute after:inset-[-6px] after:content-['']">
-                    <MoreHorizontalIcon className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
 
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onClick={() => onAssignPlayers(match)}>
-                    <UsersIcon className="size-3.5" />
-                    {hasPlayers ? 'Reassign players' : 'Assign players'}
-                  </DropdownMenuItem>
-
-                  <DropdownMenuItem onClick={() => onEdit(match)}>
-                    <PencilIcon className="size-3.5" />
-                    Edit date / title
-                  </DropdownMenuItem>
-
-                  <DropdownMenuSeparator />
-
-                  <DropdownMenuItem
-                    onClick={handleComplete}
-                    disabled={isCompleting}
-                  >
-                    <CheckCircleIcon className="size-3.5" />
-                    {isCompleting ? 'Completing…' : 'Mark as played'}
-                  </DropdownMenuItem>
-
-                  <DropdownMenuItem
-                    onClick={() => setConfirmDeleteOpen(true)}
-                    disabled={isDeleting}
-                    className="text-destructive focus:text-destructive"
-                  >
-                    <Trash2Icon className="size-3.5" />
-                    {isDeleting ? 'Deleting…' : 'Delete'}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-              <ConfirmDialog
-                open={confirmDeleteOpen}
-                onOpenChange={setConfirmDeleteOpen}
-                title="Delete match?"
-                description="This will permanently delete the match and all player records for it."
-                confirmLabel="Delete"
-                onConfirm={handleDelete}
-              />
-            </>)}
-          </div>
+          {isAdmin && (
+            <MatchMenu
+              hasLineup={hasPlayers}
+              isCompleting={isCompleting}
+              onPickLineup={() => onAssignPlayers(match)}
+              onEdit={() => onEdit(match)}
+              onComplete={handleComplete}
+              onDelete={() => onDelete(match.id)}
+            />
+          )}
         </div>
       </CardHeader>
 
       <CardContent className="flex flex-col gap-3">
         {!hasPlayers ? (
           <div className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2.5">
-            <p className="text-xs text-muted-foreground">Players not yet assigned</p>
+            <p className="text-xs text-muted-foreground">No lineup yet</p>
             {isAdmin && (
               <Button
                 size="sm"
@@ -144,7 +85,7 @@ export function UpcomingMatchCard({
                 onClick={() => onAssignPlayers(match)}
               >
                 <UsersIcon className="size-3" />
-                Assign players
+                Pick lineup
               </Button>
             )}
           </div>
@@ -157,6 +98,19 @@ export function UpcomingMatchCard({
               </span>
             ))}
           </div>
+        )}
+
+        {isAdmin && hasPlayers && isMatchDay && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="self-start"
+            onClick={handleComplete}
+            disabled={isCompleting}
+          >
+            <CheckCircleIcon className="size-3.5" />
+            {isCompleting ? 'Completing…' : 'Mark as played'}
+          </Button>
         )}
       </CardContent>
     </Card>

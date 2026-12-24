@@ -3,11 +3,25 @@
  * No React — just imperative drawing functions consumed by SpinningWheel.
  */
 
+import { playerColor } from '@/lib/constants'
+import type { PlayerWithBank } from '@/types/database'
+
 export interface WheelSegment {
   id: string
   name: string
   color: string
   arc: number // radians — proportional to bank_entries / total_entries
+}
+
+export function buildSegments(pool: PlayerWithBank[]): WheelSegment[] {
+  const total = pool.reduce((s, p) => s + p.bank_entries, 0)
+  if (total === 0) return []
+  return pool.map(p => ({
+    id: p.id,
+    name: p.name,
+    color: playerColor(p.id),
+    arc: (p.bank_entries / total) * 2 * Math.PI,
+  }))
 }
 
 const FONT_LARGE = 'bold 13px system-ui, -apple-system, sans-serif'

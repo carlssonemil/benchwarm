@@ -26,6 +26,9 @@ export function OnboardingWelcome({ team, hasSeasons, hasActivePlayers }: Onboar
   const [seasonDialogOpen, setSeasonDialogOpen] = useState(false)
 
   if (!isAdmin) {
+    // Only the first match is missing — the match list has its own empty state for that
+    if (hasSeasons && hasActivePlayers) return null
+
     return (
       <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
         <LockIcon className="size-8 text-muted-foreground/50" />

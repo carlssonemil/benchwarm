@@ -1,156 +1,209 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { drawWheelFrame, type WheelSegment } from '@/components/team/wheel/wheel-canvas'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { DemoNames } from './demo-names'
+import { SpinningWheel, type SpinningWheelHandle } from '@/components/team/wheel/spinning-wheel'
+import { PLAYER_COLORS } from '@/lib/constants'
+import type { FirstLineup } from '@/types/database'
 
-// ── Constants ────────────────────────────────────────────────────────────────
-
-const SPIN_DURATION_MS = 4800
-const FULL_ROTATIONS = 6
-
-function easeOutQuart(t: number): number {
-  return 1 - Math.pow(1 - t, 4)
+export interface DemoPlayer {
+  id: number
+  name: string
+  /** Matches missed in a row. Same rule as the real app: one doubles the slice, two guarantees a spot. */
+  misses: number
 }
 
-// Fake demo players with weighted bank entries
-const TOTAL_ENTRIES = 14
-const DEMO_SEGMENTS: WheelSegment[] = [
-  { id: '1', name: 'Alex',   color: '#6366f1', arc: (3 / TOTAL_ENTRIES) * 2 * Math.PI },
-  { id: '2', name: 'Jordan', color: '#f59e0b', arc: (2 / TOTAL_ENTRIES) * 2 * Math.PI },
-  { id: '3', name: 'Sam',    color: '#10b981', arc: (3 / TOTAL_ENTRIES) * 2 * Math.PI },
-  { id: '4', name: 'Max',    color: '#ef4444', arc: (2 / TOTAL_ENTRIES) * 2 * Math.PI },
-  { id: '5', name: 'Riley',  color: '#3b82f6', arc: (2 / TOTAL_ENTRIES) * 2 * Math.PI },
-  { id: '6', name: 'Casey',  color: '#8b5cf6', arc: (2 / TOTAL_ENTRIES) * 2 * Math.PI },
-]
+const DEMO_NAMES = ['Alex', 'Jordan', 'Sam', 'Max', 'Riley', 'Casey']
+const DEMO_SPOTS = 4
 
-// ── Component ─────────────────────────────────────────────────────────────────
+const listFormat = new Intl.ListFormat('en-GB')
+
+function listNames(players: DemoPlayer[]): string {
+  return players.length > 5
+    ? `${players.length} players`
+    : listFormat.format(players.map(p => p.name.trim()))
+}
+
+function pickWeighted(pool: DemoPlayer[]): DemoPlayer {
+  const tickets = pool.flatMap(p => Array<DemoPlayer>(1 + p.misses).fill(p))
+  return tickets[Math.floor(Math.random() * tickets.length)]
+}
 
 interface DemoWheelProps {
-  size?: number
+  onSave: (lineup: FirstLineup) => void
 }
 
-export function DemoWheel({ size = 280 }: DemoWheelProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const angleRef = useRef(0)
-  const animRef = useRef<number | null>(null)
-  const isSpinningRef = useRef(false)
-  const [winner, setWinner] = useState<WheelSegment | null>(null)
+/** A working draw for visitors. Nothing is stored until they save it as a team. */
+export function DemoWheel({ onSave }: DemoWheelProps) {
+  const wheelRef = useRef<SpinningWheelHandle>(null)
 
-  const draw = useCallback(
-    (angle: number) => {
-      const canvas = canvasRef.current
-      if (!canvas) return
-      const ctx = canvas.getContext('2d')
-      if (!ctx) return
-      const dpr = window.devicePixelRatio || 1
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      drawWheelFrame(ctx, DEMO_SEGMENTS, angle, size)
-    },
-    [size],
+  const [players, setPlayers] = useState<DemoPlayer[]>(() =>
+    DEMO_NAMES.map((name, id) => ({ id, name, misses: 0 })),
   )
+  const [spots, setSpots] = useState(DEMO_SPOTS)
+  const [week, setWeek] = useState(1)
+  const [drawnIds, setDrawnIds] = useState<number[]>([]) // includes who the current spin lands on
+  const [isSpinning, setIsSpinning] = useState(false)
+  const [isEditing, setIsEditing] = useState(false)
 
-  const spinTo = useCallback(
-    (winnerId: string) => {
-      if (isSpinningRef.current) return
+  // ── Derived draw state ───────────────────────────────────────────────────
+  const active = useMemo(() => players.filter(p => p.name.trim()), [players])
+  const canSpin = active.length >= 2
+  const slots = Math.max(1, Math.min(spots, active.length - 1))
 
-      let cumOffset = 0
-      let winnerMidAngle = 0
+  const guaranteed = active.filter(p => p.misses >= 2).slice(0, slots)
+  const landedIds = isSpinning ? drawnIds.slice(0, -1) : drawnIds
+  const playing = active.filter(p => guaranteed.includes(p) || landedIds.includes(p.id))
+  const sittingOut = active.filter(p => !playing.includes(p))
+  const spotsLeft = slots - playing.length
+  const isDone = canSpin && spotsLeft === 0
 
-      for (const seg of DEMO_SEGMENTS) {
-        if (seg.id === winnerId) {
-          winnerMidAngle = cumOffset + seg.arc / 2
-          break
-        }
-        cumOffset += seg.arc
-      }
+  const lastDrawn = active.find(p => p.id === drawnIds.at(-1))
+  const hasOwnNames = active.some(p => !DEMO_NAMES.includes(p.name.trim()))
 
-      const targetFraction =
-        ((-winnerMidAngle) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)
-      const currentFraction =
-        (angleRef.current % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)
+  // The latest winner stays on the wheel until the next spin
+  const segments = useMemo(() => {
+    const removed = drawnIds.slice(0, -1)
+    const pool = active.filter(p => p.misses < 2 && !removed.includes(p.id))
+    const total = pool.reduce((sum, p) => sum + 1 + p.misses, 0)
+    return pool.map(p => ({
+      id: String(p.id),
+      name: p.name.trim(),
+      color: PLAYER_COLORS[p.id % PLAYER_COLORS.length],
+      arc: ((1 + p.misses) / total) * 2 * Math.PI,
+    }))
+  }, [active, drawnIds])
 
-      let delta = targetFraction - currentFraction
-      if (delta <= 0.05) delta += 2 * Math.PI
-
-      const finalAngle = angleRef.current + delta + FULL_ROTATIONS * 2 * Math.PI
-      const startAngle = angleRef.current
-      const startTime = performance.now()
-
-      isSpinningRef.current = true
-      setWinner(null)
-
-      if (animRef.current !== null) cancelAnimationFrame(animRef.current)
-
-      function animate(now: number) {
-        const elapsed = now - startTime
-        const t = Math.min(elapsed / SPIN_DURATION_MS, 1)
-        const eased = easeOutQuart(t)
-        const current = startAngle + (finalAngle - startAngle) * eased
-
-        angleRef.current = current
-        draw(current)
-
-        if (t < 1) {
-          animRef.current = requestAnimationFrame(animate)
-        } else {
-          angleRef.current = finalAngle
-          draw(finalAngle)
-          isSpinningRef.current = false
-
-          const winnerSeg = DEMO_SEGMENTS.find(s => s.id === winnerId)!
-          setWinner(winnerSeg)
-
-          // Schedule next spin after a pause
-          setTimeout(() => {
-            const next = DEMO_SEGMENTS[Math.floor(Math.random() * DEMO_SEGMENTS.length)]
-            spinTo(next.id)
-          }, 2800)
-        }
-      }
-
-      animRef.current = requestAnimationFrame(animate)
-    },
-    [draw],
-  )
-
-  // Setup canvas and kick off the first spin
+  // Runs after the wheel has re-rendered without the previous winner
   useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
+    if (isSpinning) wheelRef.current?.spin(String(drawnIds.at(-1)))
+  }, [drawnIds, isSpinning])
 
-    const dpr = window.devicePixelRatio || 1
-    canvas.width = size * dpr
-    canvas.height = size * dpr
-    canvas.style.width = `${size}px`
-    canvas.style.height = `${size}px`
-    draw(0)
+  const handleSpinEnd = useCallback(() => setIsSpinning(false), [])
 
-    const timeout = setTimeout(() => {
-      const first = DEMO_SEGMENTS[Math.floor(Math.random() * DEMO_SEGMENTS.length)]
-      spinTo(first.id)
-    }, 600)
+  // ── Handlers ─────────────────────────────────────────────────────────────
+  function handleSpin() {
+    const pool = active.filter(p => p.misses < 2 && !drawnIds.includes(p.id))
+    setIsEditing(false)
+    setDrawnIds([...drawnIds, pickWeighted(pool).id])
+    setIsSpinning(true)
+  }
 
-    return () => {
-      clearTimeout(timeout)
-      if (animRef.current !== null) cancelAnimationFrame(animRef.current)
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  function handleEdit() {
+    setPlayers(players.map(p => ({ ...p, misses: 0 })))
+    setDrawnIds([])
+    setWeek(1)
+    setIsEditing(true)
+  }
+
+  function handleNextWeek() {
+    setPlayers(active.map(p => ({ ...p, misses: playing.includes(p) ? 0 : p.misses + 1 })))
+    setDrawnIds([])
+    setWeek(week + 1)
+  }
+
+  // ── Copy ─────────────────────────────────────────────────────────────────
+  let status = `${slots} ${slots === 1 ? 'spot' : 'spots'} to fill`
+  if (!canSpin) {
+    status = 'Add at least two players'
+  } else if (isSpinning) {
+    status = 'Spinning…'
+  } else if (isDone) {
+    status = `${listNames(playing)} ${playing.length === 1 ? 'plays' : 'play'}`
+  } else if (lastDrawn) {
+    status = `${lastDrawn.name.trim()} plays! ${spotsLeft} ${spotsLeft === 1 ? 'spot' : 'spots'} left`
+  } else if (guaranteed.length > 0) {
+    status = `Week ${week}: ${listNames(guaranteed)} ${guaranteed.length === 1 ? 'is' : 'are'} guaranteed a spot`
+  } else if (week > 1) {
+    const missed = active.filter(p => p.misses > 0)
+    status = `Week ${week}: ${listNames(missed)} got a bigger slice`
+  }
 
   return (
-    <div className="flex flex-col items-center gap-4">
-      <canvas ref={canvasRef} className="rounded-full drop-shadow-lg" />
-      
-      <div className="h-9 flex items-center justify-center">
-        {winner && (
-          <span
-            className="px-5 py-1.5 rounded-full font-bold text-white text-sm shadow-md"
-            style={{ backgroundColor: winner.color }}
-          >
-            {winner.name} picked!
-          </span>
-        )}
+    <div className="flex flex-col items-center gap-4 w-full max-w-sm">
+      <div className="w-full max-w-85">
+        <SpinningWheel ref={wheelRef} segments={segments} onSpinEnd={handleSpinEnd} />
       </div>
+
+      <p aria-live="polite" className="font-semibold text-center text-balance">{status}</p>
+
+      {!isDone && (
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button
+            size="lg"
+            className="px-5 bg-amber-500 text-amber-950 hover:bg-amber-400"
+            onClick={handleSpin}
+            disabled={isSpinning || !canSpin}
+          >
+            {lastDrawn && !isSpinning ? 'Spin again' : 'Spin the wheel'}
+          </Button>
+
+          <Button
+            variant="outline"
+            size="lg"
+            className="px-4"
+            onClick={isEditing ? () => setIsEditing(false) : handleEdit}
+            disabled={isSpinning}
+          >
+            {isEditing ? 'Done' : hasOwnNames ? 'Edit names' : 'Use your own names'}
+          </Button>
+        </div>
+      )}
+
+      {isEditing && (
+        <DemoNames
+          players={players}
+          onPlayersChange={setPlayers}
+          spots={slots}
+          maxSpots={Math.max(1, active.length - 1)}
+          onSpotsChange={setSpots}
+        />
+      )}
+
+      {isDone && (
+        <div className="flex flex-col gap-4 w-full rounded-xl border bg-card p-4">
+          <div className="flex flex-col gap-1">
+            <p className="font-semibold">
+              {listNames(sittingOut)} {sittingOut.length === 1 ? 'sits' : 'sit'} out
+            </p>
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              {hasOwnNames
+                ? 'Save the team and Benchwarm remembers, so they get a better chance next time.'
+                : 'They get a better chance next week. Add your own names to save a team.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {hasOwnNames ? (
+              <Button
+                size="lg"
+                className="flex-1 px-4"
+                onClick={() => onSave({
+                  matchSize: slots,
+                  players: active.map(p => ({ name: p.name.trim(), isPlaying: playing.includes(p) })),
+                })}
+              >
+                Save this team
+              </Button>
+            ) : (
+              <Button size="lg" className="flex-1 px-4" onClick={handleEdit}>
+                Use your own names
+              </Button>
+            )}
+
+            <Button variant="outline" size="lg" className="px-4" onClick={handleNextWeek}>
+              See next week
+            </Button>
+
+            {hasOwnNames && (
+              <Button variant="ghost" size="lg" className="w-full" onClick={handleEdit}>
+                Edit names and redraw
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

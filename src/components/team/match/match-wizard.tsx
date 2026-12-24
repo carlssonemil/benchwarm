@@ -6,24 +6,27 @@ import { AnimatePresence, motion } from 'framer-motion'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { AvailabilityStep } from './availability-step'
 import { BankReviewStep } from './bank-review-step'
 import { WheelStep } from './wheel-step'
 import { ResultsStep } from './results-step'
 import { computePlayerBanks } from '@/actions/match-actions'
-import type { SelectionResult } from '@/lib/selection'
+import { runSelection, type SelectionResult } from '@/lib/selection'
+import type { SpinRecord } from '@/components/team/wheel/use-gif-recorder'
 import type { Player, PlayerWithBank, Season, Team } from '@/types/database'
 
 type Step = 1 | 2 | 3 | 4
 
 const STEP_LABELS: Record<Step, string> = {
-  1: 'Availability',
-  2: 'Bank review',
-  3: 'Selection',
-  4: 'Confirm',
+  1: 'Who can play?',
+  2: 'Chance to play',
+  3: 'Spin the wheel',
+  4: 'Lineup',
 }
 
 interface MatchWizardProps {
@@ -33,10 +36,8 @@ interface MatchWizardProps {
   activeSeason: Season
   activePlayers: Player[]
   getPinHash: () => string | null
-  /** When set, assigns players to an existing planned match instead of creating a new one */
-  existingMatchId?: string
-  existingMatchTitle?: string | null
-  existingMatchDate?: string
+  matchId: string
+  matchTitle: string | null
   onSaved?: () => void
 }
 
@@ -47,9 +48,8 @@ export function MatchWizard({
   activeSeason,
   activePlayers,
   getPinHash,
-  existingMatchId,
-  existingMatchTitle,
-  existingMatchDate,
+  matchId,
+  matchTitle,
   onSaved,
 }: MatchWizardProps) {
   const router = useRouter()
@@ -62,10 +62,16 @@ export function MatchWizard({
 
   // Step 2 output (loaded from server)
   const [bankedPlayers, setBankedPlayers] = useState<PlayerWithBank[]>([])
+  const [unavailablePlayers, setUnavailablePlayers] = useState<PlayerWithBank[]>([])
   const [isLoadingBanks, startBankTransition] = useTransition()
 
   // Step 3 output
   const [selection, setSelection] = useState<SelectionResult | null>(null)
+  const [spins, setSpins] = useState<SpinRecord[]>([])
+
+  // True from the first spin until the lineup is saved or thrown away
+  const [hasUnsavedDraw, setHasUnsavedDraw] = useState(false)
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false)
 
   // Pre-check all active players when wizard opens
   useEffect(() => {
@@ -73,22 +79,42 @@ export function MatchWizard({
       setAvailableIds(activePlayers.map(p => p.id))
       setStep(1)
       setSelection(null)
+      setSpins([])
       setBankedPlayers([])
+      setUnavailablePlayers([])
+      setHasUnsavedDraw(false)
     }
   }, [open, activePlayers, activeSeason.id])
 
   function handleStep1Next() {
-    const available = activePlayers.filter(p => availableIds.includes(p.id))
     startBankTransition(async () => {
-      const banks = await computePlayerBanks(activeSeason.id, available)
-      setBankedPlayers(banks)
+      const banks = await computePlayerBanks(activeSeason.id, activePlayers)
+      setBankedPlayers(banks.filter(p => availableIds.includes(p.id)))
+      setUnavailablePlayers(banks.filter(p => !availableIds.includes(p.id)))
       setStep(2)
     })
   }
 
-  function handleStep3Confirm(result: SelectionResult) {
+  function handleStep2Next() {
+    const result = runSelection(bankedPlayers, team.match_size)
+    if (result.spinNeeded) {
+      setStep(3)
+    } else {
+      setSelection(result)
+      setSpins([])
+      setStep(4)
+    }
+  }
+
+  function handleDrawComplete(result: SelectionResult, spinRecords: SpinRecord[]) {
     setSelection(result)
+    setSpins(spinRecords)
     setStep(4)
+  }
+
+  function handleStep4Back() {
+    setHasUnsavedDraw(false)
+    setStep(selection?.spinNeeded ? 3 : 2)
   }
 
   function handleSaved() {
@@ -98,7 +124,8 @@ export function MatchWizard({
   }
 
   function handleClose() {
-    onOpenChange(false)
+    if (hasUnsavedDraw) setConfirmLeaveOpen(true)
+    else onOpenChange(false)
   }
 
   return (
@@ -106,9 +133,8 @@ export function MatchWizard({
       {/* Wider on step 3 to give the wheel breathing room */}
       <DialogContent className={`max-h-[92dvh] flex flex-col overflow-hidden transition-all duration-300 ${step === 3 ? 'sm:max-w-xl' : 'sm:max-w-lg'}`}>
         <DialogHeader>
-          <DialogTitle>
-            {existingMatchId ? 'Assign players' : 'New match'} · {activeSeason.name}
-          </DialogTitle>
+          <DialogTitle>{STEP_LABELS[step]}</DialogTitle>
+          <DialogDescription>{matchTitle ?? activeSeason.name}</DialogDescription>
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto min-h-0 -mx-6 px-6 pb-2">
@@ -132,7 +158,7 @@ export function MatchWizard({
                   bankedPlayers={bankedPlayers}
                   matchSize={team.match_size}
                   onBack={() => setStep(1)}
-                  onNext={() => setStep(3)}
+                  onNext={handleStep2Next}
                   stepIndicator={<StepIndicator current={step} />}
                 />
               </StepPane>
@@ -144,7 +170,8 @@ export function MatchWizard({
                   bankedPlayers={bankedPlayers}
                   matchSize={team.match_size}
                   onBack={() => setStep(2)}
-                  onConfirm={handleStep3Confirm}
+                  onDrawStart={() => setHasUnsavedDraw(true)}
+                  onComplete={handleDrawComplete}
                   stepIndicator={<StepIndicator current={step} />}
                 />
               </StepPane>
@@ -155,23 +182,29 @@ export function MatchWizard({
                 <ResultsStep
                   slug={team.slug}
                   getPinHash={getPinHash}
-                  teamId={team.id}
-                  seasonId={activeSeason.id}
-                  activePlayers={activePlayers}
-                  availableIds={availableIds}
-                  selection={selection}
+                  matchId={matchId}
                   bankedPlayers={bankedPlayers}
-                  onBack={() => setStep(3)}
+                  unavailablePlayers={unavailablePlayers}
+                  selection={selection}
+                  spins={spins}
+                  onBack={handleStep4Back}
                   onSaved={handleSaved}
                   stepIndicator={<StepIndicator current={step} />}
-                  existingMatchId={existingMatchId}
-                  existingMatchTitle={existingMatchTitle}
-                  existingMatchDate={existingMatchDate}
                 />
               </StepPane>
             )}
           </AnimatePresence>
         </div>
+
+        <ConfirmDialog
+          open={confirmLeaveOpen}
+          onOpenChange={setConfirmLeaveOpen}
+          title="Leave without saving?"
+          description="The players you've drawn will be lost."
+          confirmLabel="Leave"
+          cancelLabel="Keep going"
+          onConfirm={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
   )
