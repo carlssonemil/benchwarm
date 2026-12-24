@@ -301,7 +301,7 @@ export function RecordMatchDialog({
                             className="border-sky-400 data-[state=checked]:bg-sky-500 data-[state=checked]:border-sky-500"
                           />
                         </TooltipTrigger>
-                        <TooltipContent>Stepped in as replacement — bank is kept</TooltipContent>
+                        <TooltipContent>Stepped in, so it counts as having played</TooltipContent>
                       </Tooltip>
                     )}
                   </div>

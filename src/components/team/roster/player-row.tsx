@@ -52,7 +52,7 @@ export function PlayerRow({ player, slug, isAdmin, getPinHash, bankData }: Playe
         onSaved={() => router.refresh()}
       />
 
-      <div className="flex items-center gap-2 py-2 px-3 rounded-lg hover:bg-muted/50 group">
+      <div className="flex items-center gap-2 py-2 px-3 rounded-lg hover:bg-muted/50">
         <PlayerAvatar
           player={player}
           size="sm"
@@ -70,7 +70,7 @@ export function PlayerRow({ player, slug, isAdmin, getPinHash, bankData }: Playe
             : bankData.bank_entries > 1
               ? (
                 <span className="text-xs text-muted-foreground px-1.5 py-0.5 rounded-md bg-muted">
-                  {bankData.bank_entries} entries in bank
+                  Missed the last match
                 </span>
               )
               : null
@@ -83,12 +83,13 @@ export function PlayerRow({ player, slug, isAdmin, getPinHash, bankData }: Playe
         )}
 
         {isAdmin && (
-          <div className="flex items-center gap-1 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+          <div className="flex items-center gap-1 text-muted-foreground">
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   size="icon-sm"
                   variant="ghost"
+                  aria-label={`Edit ${player.name}`}
                   onClick={() => setProfileOpen(true)}
                   disabled={isPending}
                 >
@@ -103,6 +104,7 @@ export function PlayerRow({ player, slug, isAdmin, getPinHash, bankData }: Playe
                 <Button
                   size="icon-sm"
                   variant="ghost"
+                  aria-label={`${player.is_active ? 'Deactivate' : 'Reactivate'} ${player.name}`}
                   onClick={handleToggleActive}
                   disabled={isPending}
                 >

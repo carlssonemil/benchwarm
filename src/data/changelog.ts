@@ -6,6 +6,28 @@ export type ChangelogEntry = {
 
 export const changelog: ChangelogEntry[] = [
   {
+    date: '2026-12-24',
+    title: 'New landing page and match view',
+    description: [
+      'The Matches tab now opens with your next match: the wheel, everyone\'s chance to play, and one button to pick the lineup.',
+      'Later matches and a recap of the last one sit below it.',
+      'Try a real draw on the landing page: add your own names, spin, and save the players and lineup as a team.',
+      'Your teams on the landing page show their next match and whether the lineup is picked.',
+    ],
+  },
+  {
+    date: '2026-12-24',
+    title: 'Clearer lineup picking',
+    description: [
+      'See each player\'s chance to play as a percentage before you spin, and why some have a bigger slice.',
+      'One "Save lineup" button replaces three confirmation steps.',
+      'Drawing again or closing before saving now asks first, so you don\'t lose a lineup by accident.',
+      '"Mark as played" is a button on the match card from match day.',
+      'Player edit buttons on the roster are always visible.',
+      'Fixed teams with no planned match being shown as still setting up.',
+    ],
+  },
+  {
     date: '2026-04-08',
     title: 'Player avatars, Steam profiles & GIF export',
     description: [

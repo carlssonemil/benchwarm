@@ -4,16 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { GuaranteedBadge } from './guaranteed-badge'
-import { SpinningWheel, type SpinningWheelHandle, type WheelSegment } from '@/components/team/wheel/spinning-wheel'
+import { SpinningWheel, type SpinningWheelHandle } from '@/components/team/wheel/spinning-wheel'
+import { buildSegments } from '@/components/team/wheel/wheel-canvas'
 import { WheelControls, type ControlsPhase } from '@/components/team/wheel/wheel-controls'
 import { PickedSlotsPreview } from '@/components/team/wheel/picked-slots-preview'
-import { runSelection, type SelectionResult } from '@/lib/selection'
+import type { SelectionResult } from '@/lib/selection'
 import { playerColor } from '@/lib/constants'
-import { ArrowLeftIcon, DownloadIcon, LoaderCircleIcon, PartyPopperIcon } from 'lucide-react'
-import { useGifRecorder, type SpinRecord } from '@/components/team/wheel/use-gif-recorder'
-import { downloadBlob } from '@/lib/download'
-import { PlayerAvatar } from '@/components/player-avatar'
+import { ArrowLeftIcon } from 'lucide-react'
+import type { SpinRecord } from '@/components/team/wheel/use-gif-recorder'
 import type { PlayerWithBank } from '@/types/database'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -27,31 +25,20 @@ function pickWeighted(pool: PlayerWithBank[]): PlayerWithBank {
   return weighted[Math.floor(Math.random() * weighted.length)]
 }
 
-function buildSegments(
-  pool: PlayerWithBank[],
-  colorMap: Map<string, string>,
-): WheelSegment[] {
-  const total = pool.reduce((s, p) => s + p.bank_entries, 0)
-  if (total === 0) return []
-  return pool.map(p => ({
-    id: p.id,
-    name: p.name,
-    color: colorMap.get(p.id) ?? '#6366f1',
-    arc: (p.bank_entries / total) * 2 * Math.PI,
-  }))
-}
-
 // ── Component ─────────────────────────────────────────────────────────────────
 
 interface WheelStepProps {
   bankedPlayers: PlayerWithBank[]
   matchSize: number
   onBack: () => void
-  onConfirm: (result: SelectionResult) => void
+  /** Called when the first spin starts, i.e. from when leaving would lose picks. */
+  onDrawStart: () => void
+  onComplete: (result: SelectionResult, spins: SpinRecord[]) => void
   stepIndicator?: React.ReactNode
 }
 
-export function WheelStep({ bankedPlayers, matchSize, onBack, onConfirm, stepIndicator }: WheelStepProps) {
+/** Only rendered when a spin is needed — see handleStep2Next in match-wizard. */
+export function WheelStep({ bankedPlayers, matchSize, onBack, onDrawStart, onComplete, stepIndicator }: WheelStepProps) {
   // Pre-compute guaranteed vs pool split (stable for the duration of this step)
   const guaranteed = useMemo(
     () => bankedPlayers.filter(p => p.is_guaranteed),
@@ -70,12 +57,6 @@ export function WheelStep({ bankedPlayers, matchSize, onBack, onConfirm, stepInd
     return map
   }, [bankedPlayers])
 
-  // Determine if a spin is even needed (edge cases per spec section 9.5)
-  const noSpinNeeded = useMemo(() => {
-    const { spinNeeded } = runSelection(bankedPlayers, matchSize)
-    return !spinNeeded
-  }, [bankedPlayers, matchSize])
-
   // ── Sequential spin state ────────────────────────────────────────────────
   const [pool, setPool] = useState<PlayerWithBank[]>(initialPool)
   const [picked, setPicked] = useState<PlayerWithBank[]>([])
@@ -84,7 +65,7 @@ export function WheelStep({ bankedPlayers, matchSize, onBack, onConfirm, stepInd
   const [poolKey, setPoolKey] = useState(0) // increments to remount wheel between spins
 
   const wheelRef = useRef<SpinningWheelHandle>(null)
-  const segments = useMemo(() => buildSegments(pool, colorMap), [pool, colorMap])
+  const segments = useMemo(() => buildSegments(pool), [pool])
 
   const spinIndex = picked.length          // how many picks done so far
   const totalSpins = slotsToFill           // total picks needed
@@ -93,18 +74,18 @@ export function WheelStep({ bankedPlayers, matchSize, onBack, onConfirm, stepInd
 
   // ── GIF recording ────────────────────────────────────────────────────────
   const spinRecordsRef = useRef<SpinRecord[]>([])
-  const { generateGif, gifBlob, isEncoding } = useGifRecorder()
 
   // ── Handlers ─────────────────────────────────────────────────────────────
 
   const handleSpin = useCallback(() => {
     if (pool.length === 0) return
+    onDrawStart()
     const winner = pickWeighted(pool)
     spinRecordsRef.current.push({ segments, winnerId: winner.id, winnerName: winner.name })
     setPendingWinner(winner)
     setPhase('spinning')
     wheelRef.current?.spin(winner.id)
-  }, [pool, segments])
+  }, [pool, segments, onDrawStart])
 
   const handleSpinEnd = useCallback((_winnerId: string) => {
     setPhase('landed')
@@ -121,15 +102,16 @@ export function WheelStep({ bankedPlayers, matchSize, onBack, onConfirm, stepInd
     setPendingWinner(null)
 
     if (newPicked.length >= slotsToFill) {
-      // All spins done — show summary with GIF download
-      setPhase('done')
-      generateGif(spinRecordsRef.current, 280)
+      onComplete(
+        { guaranteed, picked: newPicked, notPicked: newPool, spinNeeded: true },
+        spinRecordsRef.current,
+      )
     } else {
       // More spins needed — remount wheel with updated pool
       setPoolKey(k => k + 1)
       setPhase('ready')
     }
-  }, [pendingWinner, picked, pool, slotsToFill, generateGif])
+  }, [pendingWinner, picked, pool, slotsToFill, guaranteed, onComplete])
 
   const handleQuickSpin = useCallback(() => {
     setAutoSpin(true)
@@ -149,101 +131,6 @@ export function WheelStep({ bankedPlayers, matchSize, onBack, onConfirm, stepInd
     const t = setTimeout(handleSpin, 300)
     return () => clearTimeout(t)
   }, [phase, spinIndex, handleSpin])
-
-  // ── No-spin edge case ─────────────────────────────────────────────────────
-  if (noSpinNeeded) {
-    const result = runSelection(bankedPlayers, matchSize)
-    const allPlay = [...result.guaranteed, ...result.picked]
-
-    return (
-      <div className="flex flex-col gap-5">
-        <div className="flex flex-col items-center gap-3 py-4 text-center">
-          <PartyPopperIcon className="size-10 text-primary" />
-          <div>
-            <p className="font-medium">Everyone plays!</p>
-
-            <p className="text-sm text-muted-foreground mt-0.5">
-              {allPlay.length >= matchSize
-                ? 'Not enough available players to need a draw.'
-                : 'All spots filled without a spin.'}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-0.5">
-          {allPlay.map(p => (
-            <div key={p.id} className="flex items-center justify-between rounded-lg px-3 py-2 bg-emerald-50 dark:bg-emerald-900/10">
-              <span className="text-sm font-medium">{p.name}</span>
-              {p.is_guaranteed && <GuaranteedBadge streak={p.consecutive_sit_outs} />}
-            </div>
-          ))}
-        </div>
-
-        <div className="relative flex items-center justify-between pt-2">
-          <Button variant="ghost" onClick={onBack}>
-            <ArrowLeftIcon />
-            Back
-          </Button>
-
-          <div className="absolute left-1/2 -translate-x-1/2">{stepIndicator}</div>
-          
-          <Button onClick={() => onConfirm(result)}>
-            Confirm lineup
-          </Button>
-        </div>
-      </div>
-    )
-  }
-
-  // ── Done — all spins complete, show summary + GIF download ───────────────
-  if (phase === 'done') {
-    const allPlaying = [...guaranteed, ...picked]
-    const notPicked = pool
-
-    return (
-      <div className="flex flex-col gap-5">
-        <div className="flex flex-col items-center gap-2 py-4 text-center">
-          <PartyPopperIcon className="size-10 text-primary" />
-          <p className="font-medium">Lineup complete!</p>
-        </div>
-
-        <div className="flex justify-center gap-4 flex-wrap px-2">
-          {allPlaying.map(p => (
-            <div key={p.id} className="flex flex-col items-center gap-1.5">
-              <PlayerAvatar player={p} color={colorMap.get(p.id)} size="lg" />
-              <p className="w-14 truncate text-xs text-center text-muted-foreground leading-none">
-                {p.name}
-              </p>
-            </div>
-          ))}
-        </div>
-
-        <div className="flex items-center justify-center gap-2 pt-2">
-          <Button
-            variant="outline"
-            disabled={isEncoding || !gifBlob}
-            onClick={() => {
-              if (gifBlob) downloadBlob(gifBlob, 'benchwarm-lineup.gif')
-            }}
-            className="gap-2"
-          >
-            {isEncoding
-              ? <><LoaderCircleIcon className="size-4 animate-spin" /> Creating GIF…</>
-              : <><DownloadIcon className="size-4" /> Download GIF</>
-            }
-          </Button>
-
-          <Button
-            onClick={() =>
-              onConfirm({ guaranteed, picked, notPicked, spinNeeded: true })
-            }
-          >
-            Confirm lineup
-          </Button>
-        </div>
-      </div>
-    )
-  }
 
   // ── Spin flow ─────────────────────────────────────────────────────────────
   return (

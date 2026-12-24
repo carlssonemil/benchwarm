@@ -23,7 +23,7 @@ export function JoinTeamForm() {
     e.preventDefault()
     setError(null)
     const slug = extractSlug(value)
-    if (!slug) return setError('Enter a team link or slug.')
+    if (!slug) return setError('Paste a team link first.')
 
     startTransition(() => {
       router.push(`/team/${slug}`)
@@ -31,17 +31,18 @@ export function JoinTeamForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-3 w-full max-w-sm">
+    <form onSubmit={handleSubmit} className="flex flex-col gap-3 w-full">
       <div className="flex gap-2">
         <Input
-          placeholder="Paste link or enter team slug"
+          aria-label="Team link"
+          placeholder="Paste your team's link"
           value={value}
           onChange={e => setValue(e.target.value)}
-          className="flex-1"
+          className="flex-1 h-10"
         />
 
-        <Button type="submit" variant="outline" disabled={isPending}>
-          {isPending ? '…' : 'Join'}
+        <Button type="submit" variant="outline" size="lg" className="px-4" disabled={isPending}>
+          {isPending ? '…' : 'Open'}
         </Button>
       </div>
       

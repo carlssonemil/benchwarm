@@ -45,8 +45,8 @@ export default async function TeamPage({ params }: TeamPageProps) {
 
   const hasSeasons = seasons.length > 0
   const hasActivePlayers = players.some(p => p.is_active)
-  const hasPlannedMatches = plannedMatches.length > 0
-  const needsOnboarding = !hasSeasons || !hasActivePlayers || !hasPlannedMatches
+  const hasMatches = plannedMatches.length > 0 || seasons.some(s => s.match_count > 0)
+  const needsOnboarding = !hasSeasons || !hasActivePlayers || !hasMatches
 
   return (
     <div className="flex flex-col flex-1 max-w-3xl mx-auto w-full px-4 pb-6 gap-6">

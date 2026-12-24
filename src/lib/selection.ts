@@ -8,6 +8,45 @@ export interface SelectionResult {
 }
 
 /**
+ * Exact chance of being drawn when `slots` players are picked one at a time from the pool,
+ * each pick weighted by bank_entries. Players with equal entries have equal chances, so the
+ * result is keyed by bank_entries.
+ */
+export function chanceByEntries(
+  pool: Pick<PlayerWithBank, 'bank_entries'>[],
+  slots: number,
+): Map<number, number> {
+  const weights = [...new Set(pool.map(p => p.bank_entries))]
+  const counts = weights.map(w => pool.filter(p => p.bank_entries === w).length)
+  const memo = new Map<string, number[]>()
+
+  // Expected number of picks from each weight group, given who is still in the pool
+  function expectedPicks(left: number[]): number[] {
+    const remaining = left.reduce((a, b) => a + b, 0)
+    if (remaining === 0 || pool.length - remaining >= slots) return left.map(() => 0)
+
+    const key = left.join()
+    const cached = memo.get(key)
+    if (cached) return cached
+
+    const entries = left.reduce((sum, n, i) => sum + n * weights[i], 0)
+    const expected = left.map(() => 0)
+    left.forEach((n, i) => {
+      if (n === 0) return
+      const chance = (n * weights[i]) / entries
+      const rest = expectedPicks(left.map((m, j) => (j === i ? m - 1 : m)))
+      rest.forEach((e, j) => { expected[j] += chance * (e + (j === i ? 1 : 0)) })
+    })
+
+    memo.set(key, expected)
+    return expected
+  }
+
+  const expected = expectedPicks(counts)
+  return new Map(weights.map((w, i) => [w, expected[i] / counts[i]]))
+}
+
+/**
  * Runs the weighted selection algorithm per section 9 of the plan.
  * Pure function — no side effects, safe to call repeatedly for re-picks.
  */

@@ -66,7 +66,7 @@ export function PlayerStatsTable({ stats }: PlayerStatsTableProps) {
     { key: 'gamesSatOut', label: 'Sat out', title: 'Games sat out while available' },
     { key: 'timesUnavailable', label: 'Unavail.', title: 'Times marked unavailable' },
     { key: 'timesNoShow', label: 'No-show', title: 'Times selected but did not show up' },
-    { key: 'currentBank', label: 'Bank', title: 'Current wheel entries' },
+    { key: 'currentBank', label: 'Entries', title: 'Wheel entries for the next match. More entries mean a bigger slice.' },
     { key: 'playRate', label: 'Play %', title: '% of available matches played' },
   ]
 

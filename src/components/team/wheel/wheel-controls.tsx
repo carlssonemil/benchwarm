@@ -5,14 +5,14 @@ import { Badge } from '@/components/ui/badge'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ChevronRightIcon, ZapIcon, LoaderPinwheelIcon } from 'lucide-react'
 
-export type ControlsPhase = 'ready' | 'spinning' | 'landed' | 'done'
+export type ControlsPhase = 'ready' | 'spinning' | 'landed'
 
 interface WheelControlsProps {
   phase: ControlsPhase
   spinIndex: number      // 0-based, which spin we're on (0 = first)
   totalSpins: number     // how many spins total
   onSpin: () => void
-  onNext: () => void     // "Next pick" or "Confirm"
+  onNext: () => void     // "Next pick" or "See lineup"
   onQuickSpin?: () => void
   autoSpin?: boolean
 }
@@ -73,7 +73,7 @@ export function WheelControls({
             className="flex flex-col items-center gap-2"
           >
             <Button onClick={onNext} className="gap-2 px-8">
-              {isLast ? 'Confirm lineup' : 'Next pick'}
+              {isLast ? 'See lineup' : 'Next pick'}
               <ChevronRightIcon className="size-4" />
             </Button>
           </motion.div>

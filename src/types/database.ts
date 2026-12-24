@@ -64,6 +64,19 @@ export interface MatchWithPlayers extends Match {
   players: (MatchPlayer & { player: Player })[]
 }
 
+/** A lineup drawn on the landing page, saved together with a new team. */
+export interface FirstLineup {
+  matchSize: number
+  players: { name: string; isPlaying: boolean }[]
+}
+
+export interface TeamSummary {
+  slug: string
+  name: string
+  next_match_at: string | null // YYYY-MM-DD
+  next_match_has_lineup: boolean
+}
+
 export interface PlayerStat {
   player: Player
   gamesPlayed: number

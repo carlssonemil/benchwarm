@@ -43,7 +43,7 @@ Weighted spin-the-wheel lineup picker for sports teams. When a team has more ava
 
 ## Match Wizard Flow
 
-Availability → Bank Review → Spin (Framer Motion wheel) → Confirm → Save
+Who can play? → Chance to play → Spin the wheel (skipped when no draw is needed) → Lineup (save)
 
 ## Status
 

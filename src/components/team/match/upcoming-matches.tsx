@@ -1,23 +1,32 @@
 'use client'
 
-import { useState, useTransition, useEffect } from 'react'
+import { useCallback, useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { PlusIcon, CalendarIcon } from 'lucide-react'
+import { NextMatchCard } from './next-match-card'
 import { UpcomingMatchCard } from './upcoming-match-card'
+import { LastMatchCard } from './last-match-card'
 import { PlanMatchDialog } from './plan-match-dialog'
 import { EditPlannedMatchDialog } from './edit-planned-match-dialog'
 import { MatchWizard } from './match-wizard'
 import { NoShowDialog } from './no-show-dialog'
 import {
   getPlannedMatchesWithPlayers,
+  getMatchesWithPlayers,
+  computePlayerBanks,
   completeMatch,
   deletePlannedMatch,
 } from '@/actions/match-actions'
 import { useAdmin } from '@/hooks/use-admin'
 import { toast } from 'sonner'
-import type { MatchWithPlayers, Player, Season, Team } from '@/types/database'
+import type { MatchWithPlayers, Player, PlayerWithBank, Season, Team } from '@/types/database'
+
+interface MatchesData {
+  planned: MatchWithPlayers[]
+  bankedPlayers: PlayerWithBank[]
+  lastMatch: MatchWithPlayers | undefined
+}
 
 interface UpcomingMatchesProps {
   team: Team
@@ -32,8 +41,9 @@ export function UpcomingMatches({ team, initialSeasons, activePlayers, dataVersi
 
   const activeSeason = initialSeasons.find(s => s.is_active) ?? null
 
-  const [matches, setMatches] = useState<MatchWithPlayers[]>([])
-  const [isLoading, startLoadTransition] = useTransition()
+  const activeSeasonId = activeSeason?.id
+
+  const [data, setData] = useState<MatchesData | null>(null) // null until first load
   const [planOpen, setPlanOpen] = useState(false)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
@@ -41,16 +51,25 @@ export function UpcomingMatches({ team, initialSeasons, activePlayers, dataVersi
   const [selectedMatch, setSelectedMatch] = useState<MatchWithPlayers | null>(null)
   const [completingMatch, setCompletingMatch] = useState<MatchWithPlayers | null>(null)
 
+  const load = useCallback(async (): Promise<MatchesData> => {
+    const [planned, bankedPlayers, played] = await Promise.all([
+      getPlannedMatchesWithPlayers(team.id),
+      activeSeasonId ? computePlayerBanks(activeSeasonId, activePlayers) : [],
+      activeSeasonId ? getMatchesWithPlayers(activeSeasonId) : [],
+    ])
+    return { planned, bankedPlayers, lastMatch: played[0] }
+  }, [team.id, activeSeasonId, activePlayers])
+
   useEffect(() => {
-    startLoadTransition(async () => {
-      const data = await getPlannedMatchesWithPlayers(team.id)
-      setMatches(data)
-    })
-  }, [team.id, dataVersion])
+    let stale = false
+    load()
+      .then(fresh => { if (!stale) setData(fresh) })
+      .catch(() => toast.error('Could not load matches.'))
+    return () => { stale = true }
+  }, [load, dataVersion])
 
   async function refresh() {
-    const data = await getPlannedMatchesWithPlayers(team.id)
-    setMatches(data)
+    setData(await load())
     router.refresh()
   }
 
@@ -69,20 +88,13 @@ export function UpcomingMatches({ team, initialSeasons, activePlayers, dataVersi
 
     toast.success('Match marked as played!')
 
-    // Open no-show dialog if the match had assigned players
-    const match = matches.find(m => m.id === matchId)
-    const hasSelectedPlayers = match?.players.some(p => p.was_selected) ?? false
+    // Refresh first so the match leaves the upcoming list, but keep its data for the no-show dialog
+    const match = data?.planned.find(m => m.id === matchId)
+    await refresh()
 
-    if (match && hasSelectedPlayers) {
-      // Refresh matches first so the completed match no longer appears in upcoming,
-      // but keep the match data to show the no-show dialog
-      const freshData = await getPlannedMatchesWithPlayers(team.id)
-      setMatches(freshData)
-      router.refresh()
+    if (match?.players.some(p => p.was_selected)) {
       setCompletingMatch(match)
       setNoShowOpen(true)
-    } else {
-      await refresh()
     }
   }
 
@@ -112,52 +124,63 @@ export function UpcomingMatches({ team, initialSeasons, activePlayers, dataVersi
     setEditOpen(true)
   }
 
+  if (!data) {
+    return <div className="h-96 rounded-xl bg-muted animate-pulse" />
+  }
+
+  const { planned: [nextMatch, ...laterMatches], bankedPlayers, lastMatch } = data
+  const canPlan = isAdmin && activeSeason !== null
+
+  let emptyHint = 'Check back when a match has been planned.'
+  if (canPlan) emptyHint = 'Plan one to see how likely everyone is to play.'
+  else if (isAdmin) emptyHint = 'Start a new season in the Seasons tab to plan matches.'
+
   return (
-    <div className="flex flex-col gap-4">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          {activeSeason ? (
-            <Badge variant="outline" className="text-xs gap-1.5">
-              <span className="size-1.5 rounded-full bg-emerald-500 inline-block" />
-              {activeSeason.name}
-            </Badge>
-          ) : (
-            <p className="text-xs text-muted-foreground">No active season</p>
-          )}
-        </div>
-
-        {isAdmin && activeSeason && (
-          <Button size="sm" onClick={() => setPlanOpen(true)}>
-            <PlusIcon className="size-3.5" />
-            Plan match
-          </Button>
-        )}
-      </div>
-
-      {/* Match list */}
-      {isLoading ? (
-        <div className="flex flex-col gap-3">
-          {[1, 2].map(i => (
-            <div key={i} className="h-32 rounded-xl bg-muted animate-pulse" />
-          ))}
-        </div>
-      ) : matches.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 py-12 text-center">
+    <div className="flex flex-col gap-8">
+      {nextMatch ? (
+        <NextMatchCard
+          key={nextMatch.id}
+          match={nextMatch}
+          bankedPlayers={bankedPlayers}
+          matchSize={team.match_size}
+          isAdmin={isAdmin}
+          onPickLineup={() => handleAssignPlayers(nextMatch)}
+          onComplete={() => handleComplete(nextMatch.id)}
+          onDelete={() => handleDelete(nextMatch.id)}
+          onEdit={() => handleEdit(nextMatch)}
+        />
+      ) : (
+        <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed px-4 py-12 text-center">
           <CalendarIcon className="size-8 text-muted-foreground/40" />
           <div className="flex flex-col gap-1">
-            <p className="text-sm font-medium">No upcoming matches</p>
-            
-            <p className="text-xs text-muted-foreground">
-              {isAdmin && activeSeason
-                ? 'Plan your next match above.'
-                : 'Check back when a match has been planned.'}
-            </p>
+            <p className="font-medium">No upcoming matches</p>
+            <p className="text-sm text-muted-foreground">{emptyHint}</p>
           </div>
+          {canPlan && (
+            <Button onClick={() => setPlanOpen(true)}>
+              <PlusIcon />
+              Plan match
+            </Button>
+          )}
         </div>
-      ) : (
-        <div className="flex flex-col gap-3">
-          {matches.map(match => (
+      )}
+
+      {nextMatch && (canPlan || laterMatches.length > 0) && (
+        <section className="flex flex-col gap-3">
+          <div className="flex items-center justify-between min-h-9">
+            <h2 className="font-semibold">Later</h2>
+            {canPlan && (
+              <Button variant="outline" size="sm" onClick={() => setPlanOpen(true)}>
+                <PlusIcon className="size-3.5" />
+                Plan match
+              </Button>
+            )}
+          </div>
+
+          {laterMatches.length === 0 && (
+            <p className="text-sm text-muted-foreground">Nothing else planned yet.</p>
+          )}
+          {laterMatches.map(match => (
             <UpcomingMatchCard
               key={match.id}
               match={match}
@@ -168,7 +191,14 @@ export function UpcomingMatches({ team, initialSeasons, activePlayers, dataVersi
               onEdit={handleEdit}
             />
           ))}
-        </div>
+        </section>
+      )}
+
+      {lastMatch && (
+        <section className="flex flex-col gap-3">
+          <h2 className="font-semibold">Last match</h2>
+          <LastMatchCard match={lastMatch} />
+        </section>
       )}
 
       {/* Dialogs */}
@@ -194,9 +224,8 @@ export function UpcomingMatches({ team, initialSeasons, activePlayers, dataVersi
           activeSeason={activeSeason}
           activePlayers={activePlayers}
           getPinHash={getStoredPinHash}
-          existingMatchId={selectedMatch.id}
-          existingMatchTitle={selectedMatch.title}
-          existingMatchDate={selectedMatch.played_at}
+          matchId={selectedMatch.id}
+          matchTitle={selectedMatch.title}
           onSaved={refresh}
         />
       )}
